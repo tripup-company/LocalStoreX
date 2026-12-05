@@ -31,7 +31,7 @@ export default defineConfig({
             // specifiers (`from './LocalStoreX'`) in the output, which is a
             // hard error (TS2834) for consumers on `moduleResolution: node16`
             // or `nodenext`. A rolled-up file has no relative imports at all.
-            rollupTypes: true
+            bundleTypes: true
         })
     ]
 });
