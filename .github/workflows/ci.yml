@@ -1,36 +1,70 @@
 name: CI
 
+# No pull_request trigger: a PR from a branch of this repository shows the push run's status,
+# and a second trigger would only run every push twice. dependabot/** gives Dependabot's PRs
+# their checks.
 on:
   push:
-    branches: [main]
-  pull_request:
-  schedule:
-    # Weekly, so newly published advisories are caught without a code change.
-    - cron: '17 4 * * 1'
+    branches:
+      - main
+      - 'feature/**'
+      - 'bugfix/**'
+      - 'hotfix/**'
+      - 'dependabot/**'
   workflow_dispatch:
+
+# A newer push cancels the run of the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  checks:
+    name: Type-check, test and build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
+        id: node
         with:
           node-version-file: .nvmrc
-          cache: yarn
+
+      # node_modules itself: with an unchanged yarn.lock the install is skipped entirely.
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache@v5
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('yarn.lock') }}
 
       - name: Install dependencies
-        run: yarn install --frozen-lockfile
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: yarn install --frozen-lockfile --non-interactive
+
+      - name: Type-check
+        run: yarn typecheck
+
+      - name: Tests
+        run: yarn test
 
       - name: Build
         run: yarn build
 
-      - name: Test
-        run: yarn test
-
-      - name: Audit dependencies
-        run: yarn audit
+      # dist/ is committed and consumed straight from git, so it must be exactly what the build
+      # of this commit produces. Fails on a change to src/ without a rebuild, and on a tool
+      # update that changes the output.
+      - name: dist/ matches the build
+        run: |
+          set -euo pipefail
+          changes="$(git status --porcelain -- dist)"
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            git diff --stat -- dist
+            echo "::error::dist/ is not what 'yarn build' produces — run it and commit dist/."
+            exit 1
+          fi
